@@ -1,1 +1,109 @@
 # sshagent
+
+A terminal UI where **you and an AI agent share a single live SSH session**.
+Both of you type into the same interactive shell — the agent can run commands
+and drive interactive programs while you watch, interject, or take over at any
+moment.
+
+Built in TypeScript on [Bun](https://bun.sh) with [OpenTUI](https://opentui.com)
+(the terminal UI stack that powers OpenCode). The agent loop uses the Vercel AI
+SDK, defaulting to **GitHub Copilot** as the model provider.
+
+## How it works
+
+```
+┌──────────────────────┬───────────────────────────┐
+│  agent / chat pane   │   live SSH terminal pane  │
+│  - conversation      │   - full VT emulation     │
+│  - tool activity     │   - human + agent input   │
+└──────────────────────┴───────────────────────────┘
+```
+
+- A single PTY-backed SSH shell channel is the shared source of truth.
+- Human keystrokes and agent-issued input flow through one serialized write
+  funnel, so they never interleave mid-write.
+- The remote screen is rendered via `@xterm/headless`, so full-screen programs
+  (vim, htop, less) work inside the pane.
+- The agent calls `ssh_run`, `ssh_type`, and `ssh_read` tools; a turn model lets
+  you interrupt it at any time.
+
+## Requirements
+
+- [Bun](https://bun.sh) (`brew install oven-sh/bun/bun`)
+- A GitHub Copilot subscription (for the default provider)
+
+## Install
+
+```bash
+bun install
+```
+
+## Authenticate
+
+Log in to GitHub Copilot once (OAuth device flow):
+
+```bash
+bun run src/index.tsx login
+```
+
+Open the printed URL, enter the code, and approve. Your GitHub token is stored
+at `~/.config/sshagent/auth.json`; the short-lived Copilot API token is fetched
+and refreshed automatically.
+
+## Run
+
+```bash
+# Connect using a positional target or flags
+bun run src/index.tsx user@example.com
+bun run src/index.tsx --host example.com --user root --key ~/.ssh/id_ed25519
+```
+
+If connection details are missing, sshagent resolves them in this order:
+
+1. **CLI flags** — `--host`, `--user`, `--port`, `--key`, `--password`
+2. **App config file** — `./sshagent.config.json` or
+   `~/.config/sshagent/config.json`
+3. **`~/.ssh/config`** — matched by host alias
+4. **Interactive prompt** — asks for anything still missing
+
+### Config file example
+
+`~/.config/sshagent/config.json`:
+
+```json
+{
+  "connection": { "host": "example.com", "user": "root", "identityFile": "~/.ssh/id_ed25519" },
+  "hosts": {
+    "prod": { "host": "10.0.0.5", "user": "deploy", "identityFile": "~/.ssh/prod" }
+  },
+  "provider": "copilot",
+  "model": "gpt-4o"
+}
+```
+
+## Keybindings
+
+| Key      | Action                                        |
+|----------|-----------------------------------------------|
+| `Ctrl+O` | Switch focus between the agent and SSH panes  |
+| `Ctrl+X` | Interrupt the agent's current action          |
+| `Ctrl+R` | Reconnect the SSH session                     |
+| `Ctrl+Q` | Quit                                          |
+| `Tab`    | (in the connect form) move between fields     |
+
+When the SSH pane is focused, your keystrokes go straight to the remote shell.
+When the agent pane is focused, type a message and press Enter to send it.
+
+## Development
+
+```bash
+bun run typecheck
+```
+
+## Notes
+
+- GitHub Copilot access uses the same undocumented device-flow + token endpoints
+  that editor integrations use. These are not an official public API and may
+  change. Additional providers (e.g. Anthropic) can be added behind the same
+  `ModelProvider` interface.
+- Project planning and specifications live under `openspec/`.

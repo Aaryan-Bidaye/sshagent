@@ -1,0 +1,30 @@
+{
+  "name": "sshagent",
+  "version": "0.1.0",
+  "description": "A TUI where a human and an AI agent share a single live SSH session.",
+  "type": "module",
+  "bin": {
+    "sshagent": "./src/index.tsx"
+  },
+  "scripts": {
+    "dev": "bun run src/index.tsx",
+    "start": "bun run src/index.tsx",
+    "typecheck": "tsc --noEmit",
+    "build": "bun run scripts/build.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.22",
+    "@opentui/core": "^0.1.28",
+    "@opentui/solid": "^0.1.28",
+    "@xterm/headless": "^5.5.0",
+    "ai": "^7.0.51",
+    "solid-js": "^1.9.5",
+    "ssh2": "^1.16.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/ssh2": "^1.15.1",
+    "typescript": "^5.7.3"
+  }
+}
