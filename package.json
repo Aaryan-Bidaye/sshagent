@@ -4,7 +4,7 @@
   "description": "A TUI where a human and an AI agent share a single live SSH session.",
   "type": "module",
   "bin": {
-    "sshagent": "./src/index.tsx"
+    "sshagent": "./bin/sshagent"
   },
   "scripts": {
     "dev": "bun run src/index.tsx",

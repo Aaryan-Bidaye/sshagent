@@ -36,6 +36,17 @@ SDK, defaulting to **GitHub Copilot** as the model provider.
 
 ```bash
 bun install
+bun link
+```
+
+`bun link` registers the local package bin so the `sshagent` command is
+available from Bun's global bin directory during development.
+
+If your shell cannot find `sshagent`, make sure Bun's global bin directory is on
+your `PATH`:
+
+```bash
+export PATH="$(bun pm bin -g):$PATH"
 ```
 
 ## Authenticate
@@ -43,7 +54,7 @@ bun install
 Log in to GitHub Copilot once (OAuth device flow):
 
 ```bash
-bun run src/index.tsx login
+sshagent login
 ```
 
 Open the printed URL, enter the code, and approve. Your GitHub token is stored
@@ -54,8 +65,8 @@ and refreshed automatically.
 
 ```bash
 # Connect using a positional target or flags
-bun run src/index.tsx user@example.com
-bun run src/index.tsx --host example.com --user root --key ~/.ssh/id_ed25519
+sshagent user@example.com
+sshagent --host example.com --user root --key ~/.ssh/id_ed25519
 ```
 
 If connection details are missing, sshagent resolves them in this order:
@@ -88,10 +99,10 @@ By default the agent uses the provider's default model. To pick a different one
 
 ```bash
 # List available models (marks tool-call support)
-bun run src/index.tsx models
+sshagent models
 
 # Launch with a specific model
-bun run src/index.tsx --model claude-opus-4.8 user@example.com
+sshagent --model claude-opus-4.8 user@example.com
 ```
 
 Model precedence: `--model` flag → config file `model` field → provider default.
@@ -120,6 +131,7 @@ When the agent pane is focused, type a message and press Enter to send it.
 
 ```bash
 bun run typecheck
+bun run src/index.tsx user@example.com # optional: run without linking
 ```
 
 ## Notes
