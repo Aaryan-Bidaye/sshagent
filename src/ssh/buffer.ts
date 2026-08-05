@@ -59,22 +59,47 @@ export class OutputBuffer {
     return stripAnsi(this.raw.slice(Math.max(0, mark)))
   }
 
+  /** Timestamp (ms) of the most recent output chunk. */
+  get lastData(): number {
+    return this.lastDataAt
+  }
+
   /**
-   * Resolve once no new output has arrived for `quietMs`, or after `timeoutMs`.
-   * Used to approximate "command finished" without a real prompt detector.
+   * Wait for a command's output to arrive and then settle.
+   *
+   * Naively "waiting for quiet" is wrong: if any idle time already passed since
+   * the previous output, the terminal is already quiet and we'd return before
+   * the command produces anything. So we:
+   *   1. wait for NEW output (arriving after `afterTs`), for up to `graceMs`,
+   *   2. then wait until output has been quiet for `quietMs`,
+   *   3. bounded by `timeoutMs`.
+   *
+   * Commands that legitimately produce no output fall through after `graceMs`.
    */
-  async waitForQuiet(quietMs = 400, timeoutMs = 10_000): Promise<void> {
+  async settle(
+    afterTs: number,
+    { quietMs = 400, graceMs = 700, timeoutMs = 15_000 }: SettleOpts = {},
+  ): Promise<void> {
     const start = Date.now()
-    // Ensure at least one quiet-window check even if no data ever comes.
-    if (this.lastDataAt === 0) this.lastDataAt = start
     while (Date.now() - start < timeoutMs) {
+      const sawNew = this.lastDataAt > afterTs
       const idle = Date.now() - this.lastDataAt
-      if (idle >= quietMs) return
-      await new Promise((r) => setTimeout(r, Math.min(quietMs - idle, quietMs)))
+      const graceElapsed = Date.now() - start >= graceMs
+      // Settle once we've seen new output that then went quiet, or the grace
+      // period elapsed with no (further) output.
+      if (sawNew && idle >= quietMs) return
+      if (!sawNew && graceElapsed) return
+      await new Promise((r) => setTimeout(r, 40))
     }
   }
 
   dispose(): void {
     this.unsubscribe()
   }
+}
+
+export interface SettleOpts {
+  quietMs?: number
+  graceMs?: number
+  timeoutMs?: number
 }

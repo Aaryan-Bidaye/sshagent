@@ -77,15 +77,37 @@ If connection details are missing, sshagent resolves them in this order:
     "prod": { "host": "10.0.0.5", "user": "deploy", "identityFile": "~/.ssh/prod" }
   },
   "provider": "copilot",
-  "model": "gpt-4o"
+  "model": "claude-opus-4.8"
 }
 ```
+
+## Choosing a model
+
+By default the agent uses the provider's default model. To pick a different one
+(e.g. Claude Opus):
+
+```bash
+# List available models (marks tool-call support)
+bun run src/index.tsx models
+
+# Launch with a specific model
+bun run src/index.tsx --model claude-opus-4.8 user@example.com
+```
+
+Model precedence: `--model` flag → config file `model` field → provider default.
+
+You can also switch the model **live** while connected: focus the agent pane and
+press `Ctrl+P` to open the model picker (Enter to choose, Esc to cancel). The
+active model is shown in the status line.
 
 ## Keybindings
 
 | Key      | Action                                        |
 |----------|-----------------------------------------------|
 | `Ctrl+O` | Switch focus between the agent and SSH panes  |
+| `Ctrl+P` | Open the model picker (agent pane)            |
+| `PageUp`/`PageDown` | Scroll the agent conversation (agent pane) |
+| `Shift+Up`/`Shift+Down` | Scroll the conversation line by line |
 | `Ctrl+X` | Interrupt the agent's current action          |
 | `Ctrl+R` | Reconnect the SSH session                     |
 | `Ctrl+Q` | Quit                                          |

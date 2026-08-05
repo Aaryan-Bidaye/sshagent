@@ -4,18 +4,24 @@ export interface CliArgs {
   connection: PartialConnection
   /** Positional target, e.g. `user@host` or an ssh_config host alias. */
   target?: string
+  /** Selected model id (`--model`). */
+  model?: string
+  /** Selected provider id (`--provider`). */
+  provider?: string
   help: boolean
 }
 
 /**
- * Parse process argv into connection flags.
+ * Parse process argv into connection + model flags.
  *
  * Supported: --host, --user, --port, --key (identity file), --password,
- * a positional `[user@]host` target, and -h/--help.
+ * --model, --provider, a positional `[user@]host` target, and -h/--help.
  */
 export function parseCliArgs(argv: string[]): CliArgs {
   const connection: PartialConnection = {}
   let target: string | undefined
+  let model: string | undefined
+  let provider: string | undefined
   let help = false
 
   const take = (i: number): [string, number] => {
@@ -45,6 +51,12 @@ export function parseCliArgs(argv: string[]): CliArgs {
       case "password": {
         const [v, ni] = take(i); connection.password = v; i = ni; break
       }
+      case "model": {
+        const [v, ni] = take(i); model = v || undefined; i = ni; break
+      }
+      case "provider": {
+        const [v, ni] = take(i); provider = v || undefined; i = ni; break
+      }
       case "-h":
       case "help": {
         help = true; break
@@ -66,5 +78,5 @@ export function parseCliArgs(argv: string[]): CliArgs {
     }
   }
 
-  return { connection, target, help }
+  return { connection, target, model, provider, help }
 }

@@ -3,11 +3,14 @@ import { OutputBuffer } from "../ssh/buffer.ts"
 import { TerminalEmulator } from "../ssh/terminal.ts"
 import { Agent } from "../agent/loop.ts"
 import { TurnController } from "../agent/turn.ts"
+import { getProvider } from "../agent/providers/index.ts"
+import type { ModelInfo } from "../agent/providers/types.ts"
 import { loadAppConfig } from "../config/file.ts"
+import { parseCliArgs } from "../config/cli.ts"
 import { resolveConnection, type MissingField, type PromptFn } from "../config/resolve.ts"
 import type { ResolvedConnection } from "../config/types.ts"
 
-export type ChatRole = "user" | "assistant" | "tool"
+export type ChatRole = "user" | "assistant" | "tool" | "command"
 
 export interface ChatEntry {
   role: ChatRole
@@ -19,9 +22,17 @@ export interface StoreSinks {
   setPhase: (p: Phase) => void
   setError: (msg: string) => void
   setSshText: (text: string) => void
+  /** Report the terminal cursor position within the viewport. */
+  setSshCursor: (pos: { x: number; y: number }) => void
+  /** Per-visible-row flags marking lines where the agent typed the command. */
+  setSshAgentRows: (flags: boolean[]) => void
   appendChat: (entry: ChatEntry) => void
   setConnection: (c: ResolvedConnection) => void
   setAgentBusy: (busy: boolean) => void
+  /** Report the currently active model id. */
+  setActiveModel: (id: string) => void
+  /** Force the TUI to repaint (async terminal output does not auto-render). */
+  requestRender: () => void
 }
 
 export type Phase = "resolving" | "prompt" | "connecting" | "ready" | "error"
@@ -36,6 +47,9 @@ export class SessionStore {
   emulator?: TerminalEmulator
   agent?: Agent
   readonly turn = new TurnController()
+
+  private providerId?: string
+  private cachedModels?: ModelInfo[]
 
   private promptResolve?: (v: Partial<Record<string, unknown>>) => void
   private pendingMissing: MissingField[] = []
@@ -70,7 +84,9 @@ export class SessionStore {
   async start(): Promise<void> {
     try {
       this.sinks.setPhase("resolving")
-      const result = await resolveConnection(Bun.argv.slice(3), { prompt: this.prompt })
+      const argv = Bun.argv.slice(2)
+      const flags = parseCliArgs(argv)
+      const result = await resolveConnection(argv, { prompt: this.prompt })
       if (!result.connection) {
         this.fail(`Missing connection parameters: ${result.missing.join(", ")}`)
         return
@@ -78,30 +94,59 @@ export class SessionStore {
       this.sinks.setConnection(result.connection)
       this.sinks.setPhase("connecting")
 
+      // Resolve active model+provider: flag > config > provider default.
+      const cfg = await loadAppConfig()
+      this.providerId = flags.provider ?? cfg.provider
+      const provider = getProvider(this.providerId)
+      const activeModel = flags.model ?? cfg.model ?? provider.defaultModel
+      // Validate against the provider's catalog (skip if not authenticated).
+      if (await provider.isReady()) {
+        if (!(await provider.isKnownModel(activeModel))) {
+          this.fail(`Unknown model "${activeModel}" for provider "${provider.id}". Run \`sshagent models\` to list options.`)
+          return
+        }
+      }
+
       const session = await SshSession.connect(result.connection, this.size)
       this.session = session
       this.buffer = new OutputBuffer(session)
-      this.emulator = new TerminalEmulator(session, this.size.rows, this.size.cols)
-
-      // Stream the emulated screen into the SSH pane on every update.
-      session.onData(() => {
+      // Emulator repaints the SSH pane whenever the parsed screen changes.
+      this.emulator = new TerminalEmulator(session, this.size.rows, this.size.cols, () => {
         this.sinks.setSshText(this.emulator!.viewport().join("\n"))
+        this.sinks.setSshCursor(this.emulator!.cursor())
+        this.sinks.setSshAgentRows(this.emulator!.agentRowFlags())
+        this.sinks.requestRender()
       })
-      session.onClose(() => this.sinks.setError("SSH session closed."))
-      session.onError((err) => this.sinks.setError(`SSH error: ${err.message}`))
 
-      const cfg = await loadAppConfig()
+      session.onClose(() => {
+        this.sinks.setError("SSH session closed.")
+        this.sinks.requestRender()
+      })
+      session.onError((err) => {
+        this.sinks.setError(`SSH error: ${err.message}`)
+        this.sinks.requestRender()
+      })
+
       this.agent = new Agent(
         { session, buffer: this.buffer, emulator: this.emulator, turn: this.turn },
-        { providerId: cfg.provider, model: cfg.model },
+        { providerId: this.providerId, model: activeModel },
         {
           onAssistant: (text) => text.trim() && this.sinks.appendChat({ role: "assistant", text }),
-          onToolCall: (name, input) =>
-            this.sinks.appendChat({ role: "tool", text: `→ ${name}(${compact(input)})` }),
+          onToolCall: (name, input) => {
+            // Show the command the agent ran in the assistant color; other
+            // tools stay in the generic tool color.
+            if (name === "ssh_run") {
+              const cmd = (input as { command?: string })?.command ?? compact(input)
+              this.sinks.appendChat({ role: "command", text: `$ ${cmd}` })
+            } else {
+              this.sinks.appendChat({ role: "tool", text: `→ ${name}(${compact(input)})` })
+            }
+          },
           onToolResult: (name, output) =>
             this.sinks.appendChat({ role: "tool", text: `← ${name}: ${preview(output)}` }),
         },
       )
+      this.sinks.setActiveModel(activeModel)
 
       this.sinks.setPhase("ready")
     } catch (err) {
@@ -114,6 +159,19 @@ export class SessionStore {
     if (!this.session) return
     if (this.turn.agentActive) this.turn.humanTakeover()
     void this.session.write(data, "human")
+  }
+
+  /** Models available from the active provider (cached after first fetch). */
+  async availableModels(): Promise<ModelInfo[]> {
+    if (this.cachedModels) return this.cachedModels
+    this.cachedModels = await getProvider(this.providerId).listModels()
+    return this.cachedModels
+  }
+
+  /** Switch the active model for subsequent agent turns (no reconnect). */
+  setModel(id: string): void {
+    this.agent?.setModel(id)
+    this.sinks.setActiveModel(id)
   }
 
   /** Send a chat message to the agent. */

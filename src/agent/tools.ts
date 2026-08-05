@@ -35,8 +35,14 @@ export function createSshTools(ctx: ToolContext) {
     execute: async ({ command, quietMs }) => {
       turn.throwIfInterrupted()
       const mark = buffer.mark()
+      const before = buffer.lastData
+      // Flag the current prompt line as agent-typed before writing, so the SSH
+      // pane colors exactly this command line (not human duplicates).
+      await emulator?.flush()
+      emulator?.markAgentLine()
       await session.run(command, "agent")
-      await buffer.waitForQuiet(quietMs ?? 500)
+      await buffer.settle(before, { quietMs: quietMs ?? 400 })
+      await emulator?.flush()
       turn.throwIfInterrupted()
       return { output: buffer.since(mark) }
     },
@@ -54,8 +60,10 @@ export function createSshTools(ctx: ToolContext) {
     execute: async ({ input, quietMs }) => {
       turn.throwIfInterrupted()
       const mark = buffer.mark()
+      const before = buffer.lastData
       await session.write(input, "agent")
-      await buffer.waitForQuiet(quietMs ?? 300)
+      await buffer.settle(before, { quietMs: quietMs ?? 300, graceMs: 500 })
+      await emulator?.flush()
       turn.throwIfInterrupted()
       return { output: buffer.since(mark) }
     },
@@ -72,6 +80,10 @@ export function createSshTools(ctx: ToolContext) {
         .describe("If set, return only the last N lines of output."),
     }),
     execute: async ({ lastLines }) => {
+      // Let any in-flight output arrive and the emulator finish parsing so we
+      // never report a stale screen.
+      await buffer.settle(buffer.lastData, { quietMs: 250, graceMs: 400 })
+      await emulator?.flush()
       const screen = emulator ? emulator.screenText(lastLines) : buffer.snapshot(lastLines)
       return { screen }
     },

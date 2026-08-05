@@ -1,4 +1,4 @@
-import { generateText, stepCountIs, type ModelMessage } from "ai"
+import { streamText, stepCountIs, type ModelMessage } from "ai"
 import { getProvider } from "./providers/index.ts"
 import { createSshTools, type ToolContext } from "./tools.ts"
 import { AgentInterrupted } from "./turn.ts"
@@ -35,13 +35,26 @@ export interface AgentConfig {
  * back, and repeats until the model produces a final answer.
  */
 export class Agent {
-  private readonly messages: ModelMessage[] = [{ role: "system", content: SYSTEM_PROMPT }]
+  private readonly messages: ModelMessage[] = []
+  private activeModel?: string
 
   constructor(
     private readonly ctx: ToolContext,
     private readonly config: AgentConfig = {},
     private readonly events: AgentEvents = {},
-  ) {}
+  ) {
+    this.activeModel = config.model
+  }
+
+  /** The model used for subsequent turns (undefined => provider default). */
+  get model(): string | undefined {
+    return this.activeModel
+  }
+
+  /** Change the model for subsequent turns (takes effect on the next send). */
+  setModel(modelId: string): void {
+    this.activeModel = modelId
+  }
 
   /** Whether the selected provider is authenticated and ready. */
   async isReady(): Promise<boolean> {
@@ -54,15 +67,16 @@ export class Agent {
    */
   async send(userInput: string): Promise<string> {
     const provider = getProvider(this.config.providerId)
-    const model = await provider.getModel(this.config.model)
+    const model = await provider.getModel(this.activeModel)
     const tools = createSshTools(this.ctx)
 
     this.messages.push({ role: "user", content: userInput })
     this.ctx.turn.beginAgentTurn()
 
     try {
-      const result = await generateText({
+      const result = streamText({
         model,
+        system: SYSTEM_PROMPT,
         tools,
         messages: this.messages,
         stopWhen: stepCountIs(this.config.maxSteps ?? 24),
@@ -77,8 +91,11 @@ export class Agent {
         },
       })
 
-      this.messages.push(...result.response.messages)
-      return result.text
+      // Drain the stream to completion (tool steps execute as it flows).
+      await result.consumeStream()
+      const response = await result.response
+      this.messages.push(...response.messages)
+      return await result.text
     } catch (err) {
       if (err instanceof AgentInterrupted) {
         const note = "[interrupted by human takeover]"
