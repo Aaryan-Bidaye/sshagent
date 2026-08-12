@@ -12,6 +12,8 @@ export interface AppConfig {
   /** Preferred model provider, e.g. "anthropic". */
   provider?: string
   model?: string
+  /** Path to a markdown operator-context file injected into the agent prompt. */
+  contextFile?: string
 }
 
 /** Candidate config file locations, in order of preference. */

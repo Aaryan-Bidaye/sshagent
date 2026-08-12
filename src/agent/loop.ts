@@ -21,12 +21,24 @@ Guidelines:
   control characters. Use ssh_read to inspect the screen without acting.
 - Prefer small, verifiable steps. Explain what you observe.
 - The human may take over at any time; if interrupted, stop and summarize.
-- Never assume a command succeeded — read the output.`
+- Never assume a command succeeded — read the output.
+- Honor any operational guidance in the operator context below, including
+  timing: if the context says a host is slow or needs waits before/after
+  commands, pass a larger quietMs to ssh_run/ssh_type accordingly.`
 
 export interface AgentConfig {
   providerId?: string
   model?: string
   maxSteps?: number
+  /** Operator-provided markdown context, appended to the system prompt. */
+  context?: string
+}
+
+/** Compose the effective system prompt from the base prompt plus operator context. */
+function composeSystemPrompt(context?: string): string {
+  const trimmed = context?.trim()
+  if (!trimmed) return SYSTEM_PROMPT
+  return `${SYSTEM_PROMPT}\n\n## Operator context\n\n${trimmed}`
 }
 
 /**
@@ -37,6 +49,7 @@ export interface AgentConfig {
 export class Agent {
   private readonly messages: ModelMessage[] = []
   private activeModel?: string
+  private readonly systemPrompt: string
 
   constructor(
     private readonly ctx: ToolContext,
@@ -44,6 +57,7 @@ export class Agent {
     private readonly events: AgentEvents = {},
   ) {
     this.activeModel = config.model
+    this.systemPrompt = composeSystemPrompt(config.context)
   }
 
   /** The model used for subsequent turns (undefined => provider default). */
@@ -76,7 +90,7 @@ export class Agent {
     try {
       const result = streamText({
         model,
-        system: SYSTEM_PROMPT,
+        system: this.systemPrompt,
         tools,
         messages: this.messages,
         stopWhen: stepCountIs(this.config.maxSteps ?? 24),

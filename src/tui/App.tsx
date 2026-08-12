@@ -1,6 +1,6 @@
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { createSignal, onCleanup, onMount, createEffect, For, Show } from "solid-js"
-import type { ScrollBoxRenderable } from "@opentui/core"
+import type { ScrollBoxRenderable, BoxRenderable, MouseEvent } from "@opentui/core"
 import { SessionStore, type ChatEntry, type Phase } from "./store.ts"
 import type { ModelInfo } from "../agent/providers/types.ts"
 import type { ResolvedConnection } from "../config/types.ts"
@@ -27,8 +27,31 @@ export function App() {
   const [pickerOpen, setPickerOpen] = createSignal(false)
   const [models, setModels] = createSignal<ModelInfo[]>([])
 
+  // Adjustable split between the agent pane (left) and SSH pane (right).
+  const DEFAULT_SPLIT = 0.4
+  const [splitRatio, setSplitRatio] = createSignal(DEFAULT_SPLIT)
+  const clampSplit = (r: number) => Math.min(0.75, Math.max(0.2, r))
+  const nudgeSplit = (delta: number) => setSplitRatio((r) => clampSplit(r + delta))
+  const resetSplit = () => setSplitRatio(DEFAULT_SPLIT)
+
+  // Divider drag: map the absolute pointer column to a split ratio; a quick
+  // second press (double-click) resets to the default.
+  let lastDividerDown = 0
+  const onDividerDown = (e: MouseEvent) => {
+    const now = Date.now()
+    if (now - lastDividerDown < 350) { resetSplit(); renderer.requestRender() }
+    lastDividerDown = now
+    e.stopPropagation()
+  }
+  const onDividerDrag = (e: MouseEvent) => {
+    const w = dims().width
+    if (w > 0) { setSplitRatio(clampSplit(e.x / w)); renderer.requestRender() }
+    e.stopPropagation()
+  }
+
   // Scrollbox handle for the agent conversation.
   let chatScroll: ScrollBoxRenderable | undefined
+  let sshScroll: ScrollBoxRenderable | undefined
 
   // Connect-form fields (used only in the "prompt" phase).
   const [fHost, setFHost] = createSignal("")
@@ -37,7 +60,7 @@ export function App() {
   const [fPass, setFPass] = createSignal("")
 
   const sshRows = () => Math.max(4, dims().height - 4)
-  const sshCols = () => Math.max(20, Math.floor(dims().width * 0.6) - 4)
+  const sshCols = () => Math.max(20, Math.floor(dims().width * (1 - splitRatio())) - 4)
 
   const store = new SessionStore(
     {
@@ -99,6 +122,10 @@ export function App() {
       switchFocus()
       return
     }
+    // Resize the split (global). Shift+Left/Right nudge; Ctrl+G resets.
+    if (key.shift && key.name === "left") { nudgeSplit(-0.05); renderer.requestRender(); return }
+    if (key.shift && key.name === "right") { nudgeSplit(0.05); renderer.requestRender(); return }
+    if (key.ctrl && key.name === "g") { resetSplit(); renderer.requestRender(); return }
     // Reconnect after a drop or error.
     if (key.ctrl && key.name === "r") {
       void store.reconnect()
@@ -128,6 +155,15 @@ export function App() {
     if (phase() === "prompt") return
 
     if (phase() === "ready" && focus() === "ssh") {
+      // Scroll the SSH scrollback with the same keys as the agent pane; these
+      // are intercepted here so they are NOT forwarded to the remote shell.
+      if (sshScroll) {
+        const page = Math.max(1, sshRows() - 2)
+        if (key.name === "pageup") { sshScroll.scrollBy(-page); renderer.requestRender(); return }
+        if (key.name === "pagedown") { sshScroll.scrollBy(page); renderer.requestRender(); return }
+        if (key.shift && key.name === "up") { sshScroll.scrollBy(-1); renderer.requestRender(); return }
+        if (key.shift && key.name === "down") { sshScroll.scrollBy(1); renderer.requestRender(); return }
+      }
       // Forward raw keystrokes to the shared PTY (human writer).
       const bytes = key.raw ?? key.sequence
       if (bytes) store.humanInput(bytes)
@@ -172,7 +208,7 @@ export function App() {
           border
           borderColor={focus() === "agent" ? "#00afff" : "#444444"}
           title=" agent "
-          style={{ flexDirection: "column", width: "40%", height: "100%", padding: 1 }}
+          style={{ flexDirection: "column", width: `${Math.round(splitRatio() * 100)}%`, flexShrink: 0, height: "100%", padding: 1 }}
         >
           <scrollbox
             ref={(el: ScrollBoxRenderable) => (chatScroll = el)}
@@ -202,18 +238,32 @@ export function App() {
           </box>
         </box>
 
+        {/* Draggable divider */}
+        <box
+          ref={(el: BoxRenderable) => {
+            el.onMouseDown = onDividerDown
+            el.onMouseDrag = onDividerDrag
+          }}
+          style={{ width: 1, height: "100%", flexShrink: 0, backgroundColor: "#333333" }}
+        />
+
         {/* SSH pane */}
         <box
           border
           borderColor={focus() === "ssh" ? "#00afff" : "#444444"}
           title=" ssh "
-          style={{ flexDirection: "column", flexGrow: 1, height: "100%", padding: 1 }}
+          style={{ flexDirection: "column", flexGrow: 1, minWidth: 0, height: "100%", padding: 1 }}
         >
           <Show
             when={phase() === "ready"}
             fallback={<PhaseView phase={phase()} error={error()} />}
           >
-            <box style={{ flexDirection: "column", flexGrow: 1, overflow: "hidden" }}>
+            <scrollbox
+              ref={(el: ScrollBoxRenderable) => (sshScroll = el)}
+              stickyScroll
+              stickyStart="bottom"
+              style={{ flexGrow: 1 }}
+            >
               <For each={sshText().split("\n")}>
                 {(line, row) => (
                   <SshLine
@@ -224,7 +274,7 @@ export function App() {
                   />
                 )}
               </For>
-            </box>
+            </scrollbox>
           </Show>
         </box>
       </box>

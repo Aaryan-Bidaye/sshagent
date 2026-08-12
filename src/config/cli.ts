@@ -8,6 +8,8 @@ export interface CliArgs {
   model?: string
   /** Selected provider id (`--provider`). */
   provider?: string
+  /** Path to a markdown operator-context file (`--context`). */
+  context?: string
   help: boolean
 }
 
@@ -22,6 +24,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let target: string | undefined
   let model: string | undefined
   let provider: string | undefined
+  let context: string | undefined
   let help = false
 
   const take = (i: number): [string, number] => {
@@ -57,6 +60,9 @@ export function parseCliArgs(argv: string[]): CliArgs {
       case "provider": {
         const [v, ni] = take(i); provider = v || undefined; i = ni; break
       }
+      case "context": {
+        const [v, ni] = take(i); context = v || undefined; i = ni; break
+      }
       case "-h":
       case "help": {
         help = true; break
@@ -78,5 +84,5 @@ export function parseCliArgs(argv: string[]): CliArgs {
     }
   }
 
-  return { connection, target, model, provider, help }
+  return { connection, target, model, provider, context, help }
 }

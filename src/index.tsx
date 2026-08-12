@@ -14,5 +14,5 @@ if (command === "login") {
   await runModels(provider)
   process.exit(process.exitCode ?? 0)
 } else {
-  render(() => <App />, { exitOnCtrlC: false })
+  render(() => <App />, { exitOnCtrlC: false, useMouse: true })
 }

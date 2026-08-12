@@ -92,6 +92,28 @@ If connection details are missing, sshagent resolves them in this order:
 }
 ```
 
+## Agent context file
+
+Give the agent task-specific instructions and knowledge with a markdown file.
+Put persona, the mission, conventions, and operational learnings in it — for
+example: "This is a Juniper Routing Director cluster; the RD shell is slow, so
+wait for the prompt before the next command." The agent reads it and applies
+timing guidance on the fly (e.g. using a longer settle window for `ssh_run`).
+
+Resolution precedence (highest first):
+
+1. `--context <path>` flag
+2. config file `contextFile` field
+3. `./SSHAGENT.md`
+4. `~/.config/sshagent/SSHAGENT.md`
+
+```bash
+sshagent --context ./ops/juniper.md root@10.48.7.34
+```
+
+The context is loaded once at startup; the interface notes which file was
+loaded. Editing the file takes effect on reconnect/restart.
+
 ## Choosing a model
 
 By default the agent uses the provider's default model. To pick a different one
@@ -117,12 +139,16 @@ active model is shown in the status line.
 |----------|-----------------------------------------------|
 | `Ctrl+O` | Switch focus between the agent and SSH panes  |
 | `Ctrl+P` | Open the model picker (agent pane)            |
-| `PageUp`/`PageDown` | Scroll the agent conversation (agent pane) |
-| `Shift+Up`/`Shift+Down` | Scroll the conversation line by line |
+| `PageUp`/`PageDown` | Scroll the focused pane (agent or SSH) |
+| `Shift+Up`/`Shift+Down` | Scroll the focused pane line by line |
+| `Shift+Left`/`Shift+Right` | Resize the split between panes |
+| `Ctrl+G` | Reset the pane split to default |
 | `Ctrl+X` | Interrupt the agent's current action          |
 | `Ctrl+R` | Reconnect the SSH session                     |
 | `Ctrl+Q` | Quit                                          |
 | `Tab`    | (in the connect form) move between fields     |
+
+You can also **drag the divider** between the panes with the mouse, and **double-click** it to reset the split.
 
 When the SSH pane is focused, your keystrokes go straight to the remote shell.
 When the agent pane is focused, type a message and press Enter to send it.

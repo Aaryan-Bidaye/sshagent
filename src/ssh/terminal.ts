@@ -1,4 +1,4 @@
-import { Terminal } from "@xterm/headless"
+import { Terminal, type IMarker } from "@xterm/headless"
 import type { SshSession } from "./session.ts"
 
 /**
@@ -16,8 +16,10 @@ export class TerminalEmulator {
   private version = 0
   private pending = 0
   private flushWaiters: (() => void)[] = []
-  // Absolute buffer row indices (baseY + row) where the agent typed a command.
-  private agentRows = new Set<number>()
+  // Markers tracking the lines where the agent typed a command. Markers follow
+  // their line across scrolling, scrollback trimming, and resize/reflow, and
+  // dispose themselves when the line is evicted — unlike raw row indices.
+  private agentMarkers: IMarker[] = []
 
   constructor(session: SshSession, rows: number, cols: number, onUpdate?: () => void) {
     this.term = new Terminal({ rows, cols, allowProposedApi: true, scrollback: 1000 })
@@ -69,6 +71,32 @@ export class TerminalEmulator {
     return lines
   }
 
+  /** Whether the terminal is on the alternate screen (full-screen program). */
+  get isAltScreen(): boolean {
+    return this.term.buffer.active.type === "alternate"
+  }
+
+  /**
+   * The full buffer (scrollback + screen) as plain-text lines. On the alternate
+   * screen there is no scrollback, so this is just the visible screen.
+   */
+  bufferLines(): string[] {
+    const buf = this.term.buffer.active
+    const total = buf.length // scrollback + rows
+    const lines: string[] = []
+    for (let i = 0; i < total; i++) {
+      const line = buf.getLine(i)
+      lines.push(line ? line.translateToString(true) : "")
+    }
+    return lines
+  }
+
+  /** Cursor position as an absolute buffer row (y = baseY + cursorY). */
+  cursorAbsolute(): { x: number; y: number } {
+    const buf = this.term.buffer.active
+    return { x: buf.cursorX, y: buf.baseY + buf.cursorY }
+  }
+
   /** Cursor position within the viewport (0-based). */
   cursor(): { x: number; y: number } {
     const buf = this.term.buffer.active
@@ -81,22 +109,41 @@ export class TerminalEmulator {
    * Call this immediately before the agent writes the command.
    */
   markAgentLine(): void {
-    const buf = this.term.buffer.active
-    const abs = buf.baseY + buf.cursorY
-    this.agentRows.add(abs)
-    // Keep the set bounded to roughly the retained scrollback.
-    if (this.agentRows.size > 256) {
-      const cutoff = buf.baseY - 2000
-      for (const r of this.agentRows) if (r < cutoff) this.agentRows.delete(r)
+    // A marker at the cursor's current line tracks that content across scroll,
+    // trim, and reflow, and disposes itself when the line is evicted.
+    const marker = this.term.registerMarker(0)
+    if (marker) this.agentMarkers.push(marker)
+    // Drop disposed markers so the list stays bounded.
+    this.agentMarkers = this.agentMarkers.filter((m) => !m.isDisposed)
+  }
+
+  /** Current set of absolute buffer rows the agent typed on (from live markers). */
+  private agentLineSet(): Set<number> {
+    const set = new Set<number>()
+    for (const m of this.agentMarkers) {
+      if (!m.isDisposed && m.line >= 0) set.add(m.line)
     }
+    return set
   }
 
   /** Per-visible-row flags: true where the agent typed the command. */
   agentRowFlags(): boolean[] {
-    const buf = this.term.buffer.active
-    const base = buf.baseY
+    const set = this.agentLineSet()
+    const base = this.term.buffer.active.baseY
     const flags: boolean[] = []
-    for (let i = 0; i < this.term.rows; i++) flags.push(this.agentRows.has(base + i))
+    for (let i = 0; i < this.term.rows; i++) flags.push(set.has(base + i))
+    return flags
+  }
+
+  /** Per-buffer-line flags (absolute), aligned with {@link bufferLines}. */
+  agentRowFlagsAbsolute(): boolean[] {
+    // Markers only apply to the normal buffer; on the alt screen there is no
+    // agent-command highlighting.
+    if (this.isAltScreen) return new Array(this.term.buffer.active.length).fill(false)
+    const set = this.agentLineSet()
+    const total = this.term.buffer.active.length
+    const flags: boolean[] = []
+    for (let i = 0; i < total; i++) flags.push(set.has(i))
     return flags
   }
 
@@ -120,6 +167,8 @@ export class TerminalEmulator {
 
   dispose(): void {
     this.unsubscribe()
+    for (const m of this.agentMarkers) if (!m.isDisposed) m.dispose()
+    this.agentMarkers = []
     this.term.dispose()
   }
 }

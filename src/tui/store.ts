@@ -7,6 +7,7 @@ import { getProvider } from "../agent/providers/index.ts"
 import type { ModelInfo } from "../agent/providers/types.ts"
 import { loadAppConfig } from "../config/file.ts"
 import { parseCliArgs } from "../config/cli.ts"
+import { loadOperatorContext } from "../agent/context.ts"
 import { resolveConnection, type MissingField, type PromptFn } from "../config/resolve.ts"
 import type { ResolvedConnection } from "../config/types.ts"
 
@@ -112,9 +113,10 @@ export class SessionStore {
       this.buffer = new OutputBuffer(session)
       // Emulator repaints the SSH pane whenever the parsed screen changes.
       this.emulator = new TerminalEmulator(session, this.size.rows, this.size.cols, () => {
-        this.sinks.setSshText(this.emulator!.viewport().join("\n"))
-        this.sinks.setSshCursor(this.emulator!.cursor())
-        this.sinks.setSshAgentRows(this.emulator!.agentRowFlags())
+        const em = this.emulator!
+        this.sinks.setSshText(em.bufferLines().join("\n"))
+        this.sinks.setSshCursor(em.cursorAbsolute())
+        this.sinks.setSshAgentRows(em.agentRowFlagsAbsolute())
         this.sinks.requestRender()
       })
 
@@ -127,9 +129,12 @@ export class SessionStore {
         this.sinks.requestRender()
       })
 
+      // Load optional operator context (flag > config > default files).
+      const operatorContext = await loadOperatorContext(flags.context, cfg.contextFile)
+
       this.agent = new Agent(
         { session, buffer: this.buffer, emulator: this.emulator, turn: this.turn },
-        { providerId: this.providerId, model: activeModel },
+        { providerId: this.providerId, model: activeModel, context: operatorContext?.content },
         {
           onAssistant: (text) => text.trim() && this.sinks.appendChat({ role: "assistant", text }),
           onToolCall: (name, input) => {
@@ -147,6 +152,9 @@ export class SessionStore {
         },
       )
       this.sinks.setActiveModel(activeModel)
+      if (operatorContext) {
+        this.sinks.appendChat({ role: "tool", text: `loaded context: ${operatorContext.path}` })
+      }
 
       this.sinks.setPhase("ready")
     } catch (err) {
