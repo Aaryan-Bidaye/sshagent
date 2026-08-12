@@ -2,6 +2,8 @@
 
 Defines the terminal command contract for launching sshagent directly, so users can run the application and its subcommands without spelling out the Bun source entrypoint.
 
+## Requirements
+
 ### Requirement: Direct sshagent command invocation
 The system SHALL provide an executable `sshagent` command for package-linked or installed usage.
 

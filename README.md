@@ -114,6 +114,20 @@ sshagent --context ./ops/juniper.md root@10.48.7.34
 The context is loaded once at startup; the interface notes which file was
 loaded. Editing the file takes effect on reconnect/restart.
 
+### Provisioning on a new machine
+
+On first run, sshagent **auto-creates** a starter context file at
+`~/.config/sshagent/SSHAGENT.md` from an embedded template (it never overwrites an
+existing one). Just edit that file for the environment:
+
+```bash
+sshagent root@host        # first run seeds ~/.config/sshagent/SSHAGENT.md
+$EDITOR ~/.config/sshagent/SSHAGENT.md
+```
+
+You must also run `sshagent login` once per machine (the Copilot token is
+per-device).
+
 ## Choosing a model
 
 By default the agent uses the provider's default model. To pick a different one

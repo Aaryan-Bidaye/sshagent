@@ -1,5 +1,7 @@
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join, resolve, dirname } from "node:path"
+import { mkdir } from "node:fs/promises"
+import { CONTEXT_TEMPLATE } from "./contextTemplate.ts"
 
 /** A loaded operator-context file. */
 export interface OperatorContext {
@@ -7,10 +9,28 @@ export interface OperatorContext {
   content: string
 }
 
+/** The machine-wide default context path. */
+export function globalContextPath(): string {
+  const xdg = process.env.XDG_CONFIG_HOME || join(homedir(), ".config")
+  return join(xdg, "sshagent", "SSHAGENT.md")
+}
+
+/**
+ * On first run, seed the machine-wide default context file from the embedded
+ * starter template if it does not already exist. Never overwrites. Returns the
+ * path when a file was written, otherwise undefined.
+ */
+export async function ensureSeedContext(): Promise<string | undefined> {
+  const path = globalContextPath()
+  if (await Bun.file(path).exists()) return undefined
+  await mkdir(dirname(path), { recursive: true })
+  await Bun.write(path, CONTEXT_TEMPLATE)
+  return path
+}
+
 /** Default context file locations, in order of preference. */
 function defaultContextPaths(cwd = process.cwd()): string[] {
-  const xdg = process.env.XDG_CONFIG_HOME || join(homedir(), ".config")
-  return [join(cwd, "SSHAGENT.md"), join(xdg, "sshagent", "SSHAGENT.md")]
+  return [join(cwd, "SSHAGENT.md"), globalContextPath()]
 }
 
 function expandHome(p: string): string {
